@@ -1,0 +1,67 @@
+name: Watch Instabase Prices
+on:
+  schedule:
+    - cron: "0 1 * * *"   # 01:00 UTC = 10:00 JST 毎日
+  workflow_dispatch:
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repo
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install deps
+        run: npm ci
+
+      - name: Run checker
+        id: check
+        run: |
+          set -e
+          node check-prices.js | tee run.log
+          if grep -q "PRICE_CHANGE_DETECTED" run.log; then
+            echo "changed=true" >> $GITHUB_OUTPUT
+          else
+            echo "changed=false" >> $GITHUB_OUTPUT
+          fi
+
+      - name: Upload screenshots & changes
+        if: steps.check.outputs.changed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: instabase-price-changes
+          path: |
+            screenshots/**
+            changes.json
+
+      - name: Post summary
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          echo "### インスタベース競合価格変更あり" >> $GITHUB_STEP_SUMMARY
+          echo "" >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`json" >> $GITHUB_STEP_SUMMARY
+          cat changes.json >> $GITHUB_STEP_SUMMARY
+          echo "\`\`\`"
+
+      # ---- 任意：メール通知（SendGrid等を使う場合） ----
+      # - name: Send email (optional)
+      #   if: steps.check.outputs.changed == 'true'
+      #   uses: dawidd6/action-send-mail@v3
+      #   with:
+      #     server_address: smtp.sendgrid.net
+      #     server_port: 587
+      #     username: apikey
+      #     password: ${{ secrets.SENDGRID_API_KEY }}
+      #     subject: インスタベース競合価格変更あり
+      #     to: ${{ secrets.NOTIFY_TO }}
+      #     from: FINDIA Monitor <noreply@example.com>
+      #     body: |
+      #       競合カレンダー料金に変更が検出されました。
+      #       詳細はGitHub ActionsのArtifacts（instabase-price-changes）をご確認ください。
